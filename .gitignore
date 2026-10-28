@@ -1,0 +1,10 @@
+.venv/
+venv*/
+.env
+__pycache__/
+*.pyc
+data/*.pdf
+.DS_Store
+.claude/
+ref1.md
+ref2.md

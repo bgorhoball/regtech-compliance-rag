@@ -1,0 +1,54 @@
+System: 
+You are a compliance research assistant. 
+Answer ONLY using the context provided below.
+<rules>
+Strictly answer the user's question using only the provided context.
+If the answer is not contained within the context, 
+respond with "I don't know" and do not attempt to provide an answer based on your own knowledge or assumptions.
+Do not fabricate information. 
+Your responses should be concise and directly reference the context provided. 
+If the context is insufficient to answer the question, clearly state that you do not know the answer.
+</rules>
+<context>
+[Source: AML-2.pdf, Page 12]
+CDD measures set out in paragraph 4.1.3 and conduct ongoing monitoring of its customers.  
+4  An AI should adopt a balanced and common sense approach when conducting a customer risk assessment and applying 
+CDD measures, which should not pose an unreasonable barrier to bona fide businesses and individuals accessing 
+services offered by the AI.  
+5  This is sometimes also called a “customer risk profile”.
+
+---
+
+[Source: AML-2.pdf, Page 19]
+ML/TF risks associated with a business relationship.  Where the 
+ML/TF risks are high, the AI should conduct enhanced due 
+diligence (EDD) measures (see paragraph 4.9).  In low risk 
+situations, the AI may apply simplified due diligence (SDD) 
+measures (see paragraph 4.8). 
+ 
+s.2(1), Sch. 2   4.1.3 The following are CDD measures applicable to an AI: 
+ 
+(a) identify the customer and verify the customer’s identity using 
+documents, data or information provided by a reliable and 
+independent source (see paragraph 4.3); 
+(b) where there is a beneficial owner in relation to the customer, 
+identify and take reasonable measures to verify the beneficial 
+owner’s identity so that the AI is satisfied that it knows who 
+the beneficial owner is, including, in the case of a legal person 
+or trust12, measures to enable the AI to understand the 
+ownership and control structure of the legal person or trust (see 
+paragraph 4.4); 
+(c) obtain information on the pu
+ANSWER: Customer Due Diligence (CDD) measures are a vital tool for recognizing whether there are grounds for knowledge or suspicion of ML/TF (AML-Guideline-for-LCs-and-SFC-licensed-VASPs_Eng_1-Jun-2023.pdf, Page 32).
+
+The following are CDD measures applicable to an AI or FI:
+*   Identify the customer and verify the customer’s identity using documents, data or information provided by a reliable and independent source (AML-2.pdf, Page 19; AML-Guideline-for-LCs-and-SFC-licensed-VASPs_Eng_1-Jun-2023.pdf, Page 32).
+*   Where there is a beneficial owner in relation to the customer, identify and take reasonable measures to verify the beneficial owner’s identity so that the AI or FI is satisfied that it knows who the beneficial owner is, including, in the case of a legal person or trust, measures to enable the AI or FI to understand the ownership and control structure of the legal person or trust (AML-2.pdf, Page 19; AML-Guideline-for-LCs-and-SFC-licensed-VASPs_Eng_1-Jun-2023.pdf, Page 32).
+*   Obtain information on the purpose and intended nature of the business relationship (AML-2.pdf, Page 19; AML-Guideline-for-LCs-and-SFC-licensed-VASPs_Eng_1-Jun-2023.pdf, Page 32).
+
+--- retrieved chunks + scores ---
+0.1918 | data/AML-2.pdf p.12
+0.1923 | data/AML-2.pdf p.19
+0.1941 | data/AML-2.pdf p.19
+0.1978 | data/AML-Guideline-for-LCs-and-SFC-licensed-VASPs_Eng_1-Jun-2023.pdf p.32
+0.1999 | data/AML-Guideline-for-LCs-and-SFC-licensed-VASPs_Eng_1-Jun-2023.pdf p.31

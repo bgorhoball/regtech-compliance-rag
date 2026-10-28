@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RegTech Compliance RAG</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="container">
+    <h1>HK AML/CFT Compliance Assistant</h1>
+    <p>Grounded in HKMA and SFC AML/CFT guidelines. Answers only from source documents.</p>
+    
+    <section id="auth-section">
+      <article>
+        <h3>Demo Access Required</h3>
+        <fieldset class="grid">
+          <input type="password" id="token-input" placeholder="Enter Demo Token" aria-label="Demo Token">
+          <button id="login-btn">Verify</button>
+        </fieldset>
+        <p id="auth-error" style="color: red;" hidden>Invalid token. Please try again.</p>
+      </article>
+    </section>
+
+    <section id="main-app-section" hidden>
+      <form id="query-form" onsubmit="event.preventDefault();">
+        <fieldset class="grid">
+          <input type="text" id="query-input" placeholder="Ask about CDD, ongoing monitoring, PEPs..." required>
+          <button type="submit" id="submit-btn">Search</button>
+        </fieldset>
+      </form>
+
+      <article id="result-card" hidden>
+        <header><strong>Assistant Response</strong></header>
+        
+        <div id="status-message" hidden></div>
+        
+        <div id="answer-zone"></div>
+        
+        <footer id="citation-zone" hidden>
+          <strong>Sources Covered:</strong>
+          <ul id="citation-list"></ul>
+          <!-- <div id="citation-list" style="margin-top: 0.5rem;"></div> -->
+        </footer>
+      </article>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
