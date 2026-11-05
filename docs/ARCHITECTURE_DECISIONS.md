@@ -8,7 +8,7 @@
 > are marked Accepted; anything else is marked `Pending` or `Deferred`.
 
 **Progress:** Layer 0 ✅ | Layer 1 ✅ (873 chunks) | Layer 2 ✅ | Layer 3 ✅ | Layer 4 main line ✅ (live on AWS) |
-Frontend ✅ (local) | Access control ✅ (local, pending deploy) | Layer 5 ⬅️
+Frontend ✅ (live on CloudFront) | Access control ✅ (live) | Evaluation ⬅️
 
 ---
 
@@ -577,7 +577,24 @@ Frontend ✅ (local) | Access control ✅ (local, pending deploy) | Layer 5 ⬅�
   - Network chunks do not align with SSE message boundaries, so incoming bytes are buffered and complete
     messages are cut at `\n\n` in a `while` loop (one chunk can hold several messages) — the same principle
     as the backend's full-buffer refusal check.
-- **Status:** ✅ Implemented; runs locally. Hosting on S3 + CloudFront is `Pending`.
+- **Hosting: private S3 bucket behind CloudFront with Origin Access Control (OAC).**
+  - The bucket keeps **Block Public Access** on. The bucket policy allows only the
+    `cloudfront.amazonaws.com` service principal to `s3:GetObject`, with an `AWS:SourceArn` condition
+    naming this one distribution — without it, anyone could create their own distribution and read the
+    bucket (confused deputy).
+  - **Why not the S3 static website endpoint:** it serves HTTP only and requires a public bucket.
+  - Default root object `index.html`; viewer protocol policy redirects HTTP to HTTPS; managed
+    `CachingOptimized` cache policy.
+  - **CloudFront Free flat-rate plan** rather than pay-as-you-go: no overage charges, so a traffic spike
+    degrades delivery instead of producing a bill (fail closed on cost). The plan requires an attached AWS
+    WAF web ACL. **That WAF protects only the static site** — the browser calls the Lambda Function URL
+    directly, so the API's protection remains the demo token (ADR-022).
+  - Updates: `aws s3 sync frontend/ s3://<bucket>/ --delete`, then a `/*` invalidation (otherwise edges keep
+    serving the old `app.js` until the TTL expires). Versioned file names are the alternative at larger
+    scale.
+  - Without `s3:ListBucket`, S3 returns **403 for a missing object**,
+    so a 403 can mean a wrong file name rather than a permissions problem.
+- **Status:** ✅ Live on CloudFront.
 
 ---
 
@@ -620,12 +637,16 @@ Frontend ✅ (local) | Access control ✅ (local, pending deploy) | Layer 5 ⬅�
   `x-demo-token`), and the custom header triggers a preflight `OPTIONS` request. CORS only stops other
   websites' JavaScript from calling the API in a user's browser; `curl` is unaffected. CORS is configured in
   **one place only** (the Function URL, not also FastAPI middleware), since duplicate headers make browsers
-  reject the response. Allowed origin is `*` during development; it should be narrowed to the CloudFront
-  domain.
+  reject the response. Allowed origins are narrowed to the CloudFront domain plus `http://localhost:3000` for
+  local development.
+  - **Pitfall:** after deploying the frontend, login failed. A preflight `curl` with the CloudFront `Origin`
+    returned no `Access-Control-Allow-Origin` header — the CORS update had not been applied. Verify CORS by
+    sending a preflight for both an allowed and a disallowed origin; only the allowed one should get the
+    header back. Browsers also cache preflight results (`MaxAge`), so retest in a fresh private window.
 - **Audience split:** a token prompt would turn away a recruiter browsing a profile, so the live demo is for
   interviews (token shared privately) and a recorded walkthrough + README serve everyone else.
-- **Status:** ✅ Implemented and verified locally (200 / 401 / 401 / 200, and 503 with no token);
-  `Pending` deployment to Lambda with `DEMO_TOKEN` set.
+- **Status:** ✅ Live. Verified locally (200 / 401 / 401 / 200, and 503 with no token) and on Lambda through
+  the CloudFront frontend.
 
 ---
 
@@ -655,12 +676,13 @@ Frontend ✅ (local) | Access control ✅ (local, pending deploy) | Layer 5 ⬅�
 ## Deferred / future work
 
 **Deployment and operations**
-- **Deploy access control (ADR-022)** — set `DEMO_TOKEN` on Lambda *before* deploying the new image, then
-  verify 401 without a token. Note `update-function-configuration --environment` **replaces all**
-  environment variables.
 - **Readiness check path** — set `AWS_LWA_READINESS_CHECK_PATH=/health` rather than relying on LWA
   accepting any status below 500 from `/`.
-- **Host the frontend on S3 + CloudFront** and narrow the CORS origin to that domain.
+- **Serve the API through CloudFront as a second origin** — `/query` and `/verify` routed to the Function
+  URL would put frontend and API on one origin and remove the need for CORS. Needs streaming and header
+  forwarding verified through CloudFront.
+- **Custom domain** — a subdomain on CloudFront needs an ACM certificate **in us-east-1**, an alternate domain
+  name on the distribution, a DNS record, and the new origin added to the Function URL's CORS.
 - **Kill switch / cost cap** — reserved concurrency (0 = emergency stop). Check `get-account-settings`
   first: AWS keeps at least 10 unreserved concurrency, so small accounts may not be able to reserve any.
 - **Structured audit log** — one JSON line per request (retrieved sources, scores, refusal reason, latency,
@@ -679,6 +701,12 @@ Frontend ✅ (local) | Access control ✅ (local, pending deploy) | Layer 5 ⬅�
   if history grows too large, move to Git LFS or an S3 artifact.
 
 **Retrieval and grounding**
+- **False refusals on real-world phrasing (found after deployment)** — "what is customer due diligence,
+  answer in trad chinese" was refused, although the plain question is answered. Questions phrased in Chinese
+  or carrying formatting instructions are untested; the seven ADR-011 queries all used the corpus's own
+  English terminology, so the false-refusal rate on realistic questions is unknown. Next step: an evaluation
+  set with a "variant" category (added instructions, colloquial phrasing, Chinese) to measure it, then fixes
+  such as separating language preference from the question so only the question is embedded.
 - **Tool-calling refusal signal** — removes the string-comparison fragility in ADR-014.
 - **Hybrid retrieval (BM25 + dense)** — addresses the near-miss limit in ADR-011: `FinCEN` does not appear in
   the corpus, so its BM25 score would pull the combined score down.
@@ -738,3 +766,6 @@ Frontend ✅ (local) | Access control ✅ (local, pending deploy) | Layer 5 ⬅�
     itself with a known-bad input.**
 13. **Fail closed applies to auth too:** the first token check skipped verification when the token was unset
     — fail open. The project's core principle had to be applied consistently beyond the RAG pipeline.
+14. **A test set phrased like the documents overstates quality:** every query used to set the threshold used
+    corpus terminology. The first realistic question from a real session — with an instruction appended —
+    was refused. Measured quality is only as good as the test set's resemblance to real use.
