@@ -8,7 +8,7 @@ questions are refused **before the LLM is ever called**.
 The API runs on AWS Lambda and streams answers over Server-Sent Events; the frontend is a static page
 served by Amazon CloudFront from a private S3 bucket. A live demo is available on request.
 
-<!-- TODO: add demo video link here -->
+[![Demo video (5 min)](https://www.loom.com/v1/videos/cd1a919a83414f15b4247a9d1d4aa519/thumbnail.gif)](https://www.loom.com/share/cd1a919a83414f15b4247a9d1d4aa519)
 
 ```
 Q: What is customer due diligence?
