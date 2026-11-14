@@ -1,5 +1,7 @@
+import atexit
 import shutil, os
 import logging
+import tempfile
 from dataclasses import dataclass, field
 
 from langchain_chroma import Chroma
@@ -39,17 +41,46 @@ class RAGResponse:
     refusal_reason: str | None = None      # "score_gate" | "no_results" | None
 
 
-def load_vectorstore(persist_dir=CHROMA_SOURCE):
-    # Warm containers may already have the copy; don't copy again
+def _runtime_copy(source: str) -> str:
+    """Return a private, writable copy of the vector store at `source`.
+
+    Chroma rewrites files in its directory even for read-only queries (ADR-016), so the
+    committed store is never opened directly. Locally that used to leave .chroma/ modified
+    in git after any script that merely read it.
+    """
     if "AWS_LAMBDA_FUNCTION_NAME" in os.environ:
-        if not os.path.exists(CHROMA_RUNTIME):
-            shutil.copytree(CHROMA_SOURCE, CHROMA_RUNTIME)
-        persist_dir = CHROMA_RUNTIME
+        # Fixed path, so warm containers reuse the copy. Copy under a temporary name and
+        # rename it into place: an init that times out mid-copy (ADR-020) must not leave
+        # a partial directory that the retried init would trust.
+        runtime = CHROMA_RUNTIME
+        if not os.path.exists(runtime):
+            staging = tempfile.mkdtemp(prefix="chroma-", dir=os.path.dirname(runtime))
+            shutil.copytree(source, staging, dirs_exist_ok=True)
+            try:
+                os.replace(staging, runtime)
+            except OSError:
+                # Another init finished first; use its copy.
+                shutil.rmtree(staging, ignore_errors=True)
+    else:
+        # Local runs: a fresh copy per process, removed on exit.
+        runtime = tempfile.mkdtemp(prefix="regtech-chroma-")
+        shutil.copytree(source, runtime, dirs_exist_ok=True)
+        atexit.register(shutil.rmtree, runtime, ignore_errors=True)
+
+    # Fail loudly: Chroma would silently create an empty store at a wrong path,
+    # and every query would then be refused with "no_results".
+    if not os.path.exists(os.path.join(runtime, "chroma.sqlite3")):
+        raise RuntimeError(f"Vector store copy at {runtime} is missing chroma.sqlite3")
+    return runtime
+
+
+def load_vectorstore(persist_dir=CHROMA_SOURCE):
+    """Open a private copy of the store at `persist_dir`; the original is never written to."""
     embeddings = GoogleGenerativeAIEmbeddings(
         model="models/gemini-embedding-001",
         output_dimensionality=768
     )
-    return Chroma(persist_directory=persist_dir, embedding_function=embeddings)
+    return Chroma(persist_directory=_runtime_copy(persist_dir), embedding_function=embeddings)
 
 
 def retrieve(vs, query: str, k: int = 5):
