@@ -16,6 +16,13 @@ CHROMA_SOURCE = ".chroma"
 CHROMA_RUNTIME = "/tmp/chroma"
 
 SCORE_THRESHOLD = 0.24        # Initial value; see ADR-011
+
+# Generation settings, kept in one place so logs and the eval can record what produced an answer.
+LLM_MODEL = "gemini-2.5-flash"
+# langchain-google-genai defaults to 0.7. 0 removes sampling randomness from grounded answers
+# and refusals (ADR-014). Valid for Gemini 2.5. For Gemini 3+ the library warns that values
+# below 1.0 can cause loops and weaker reasoning: re-measure before switching models.
+LLM_TEMPERATURE = 0.0
 REFUSAL_MESSAGE = "The provided documents don't contain enough information to answer this."
 GROUNDED_SYSTEM_PROMPT = """
 You are a compliance research assistant. 
@@ -81,6 +88,11 @@ def load_vectorstore(persist_dir=CHROMA_SOURCE):
         output_dimensionality=768
     )
     return Chroma(persist_directory=_runtime_copy(persist_dir), embedding_function=embeddings)
+
+
+def build_llm() -> ChatGoogleGenerativeAI:
+    """The chat model used for answers, with the settings above."""
+    return ChatGoogleGenerativeAI(model=LLM_MODEL, temperature=LLM_TEMPERATURE)
 
 
 def retrieve(vs, query: str, k: int = 5):
@@ -170,7 +182,6 @@ def answer_query(query: str, vs, llm, k: int = 5, threshold: float = SCORE_THRES
 
 if __name__ == "__main__":
     vs = load_vectorstore()
-    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash")
     edge_queries = [
         "Do I need to verify a customer's residential address?",
         "What happens if a customer refuses to provide identification?",

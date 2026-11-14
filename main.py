@@ -9,9 +9,9 @@ from fastapi import FastAPI, Query, Header, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from app.api.rag_chain import (
     load_vectorstore, retrieve, should_refuse, format_context,
-    build_grounded_prompt, render_citations, REFUSAL_MESSAGE, SCORE_THRESHOLD
+    build_grounded_prompt, render_citations, build_llm,
+    REFUSAL_MESSAGE, SCORE_THRESHOLD, LLM_MODEL, LLM_TEMPERATURE
 )
-from langchain_google_genai import ChatGoogleGenerativeAI
 
 DEMO_TOKEN = os.getenv("DEMO_TOKEN")
 
@@ -29,7 +29,8 @@ logger = logging.getLogger(__name__)
 
 # Load once per cold start (module level, benefits from Lambda init CPU burst)
 vs = load_vectorstore()
-llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash")
+llm = build_llm()
+logger.info(f"LLM | model={LLM_MODEL} | temperature={LLM_TEMPERATURE}")
 
 @app.get("/")
 def root():
