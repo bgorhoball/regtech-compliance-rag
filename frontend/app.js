@@ -22,6 +22,9 @@ const SOURCE_NAMES = {
   "AML-Guideline-for-LCs-and-SFC-licensed-VASPs_Eng_1-Jun-2023.pdf": "SFC AML/CFT Guideline (2023)"
 };
 
+// Outcome of the stream in flight: "done", "error", or null while still open.
+let streamOutcome = null;
+
 if (demoToken) {
   showApp();
 }
@@ -65,14 +68,28 @@ function showAuth() {
   authError.removeAttribute("hidden");
 }
 
+// Status line under the card header. Built with textContent, never innerHTML (ADR-023).
+function showStatus(text, { error = false, busy = false } = {}) {
+  const span = document.createElement("span");
+  span.textContent = text;
+  if (error) span.style.color = "red";
+  if (busy) span.setAttribute("aria-busy", "true");
+  statusMessage.replaceChildren(span);
+  statusMessage.removeAttribute("hidden");
+}
+
+function hideStatus() {
+  statusMessage.setAttribute("hidden", "true");
+}
+
 // ----------------------------------------------------
 // Send query and parse the SSE stream
 // ----------------------------------------------------
 async function askQuestion(question) {
   // Reset UI state
   resultCard.removeAttribute("hidden");
-  statusMessage.removeAttribute("hidden");
-  statusMessage.innerHTML = '<span aria-busy="true">Analyzing regulatory sources...</span>';
+  showStatus("Analyzing regulatory sources...", { busy: true });
+  streamOutcome = null;
   answerZone.textContent = "";
   citationZone.setAttribute("hidden", "true");
   citationList.innerHTML = "";
@@ -95,8 +112,7 @@ async function askQuestion(question) {
     const decoder = new TextDecoder();
     let buffer = "";
 
-    statusMessage.setAttribute("hidden", "true");
-
+    // The status line stays up until the first event arrives (see handleSSEMessage).
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -116,9 +132,15 @@ async function askQuestion(question) {
         }
       }
     }
+
+    // The server ends every stream with `done` or `error`. Getting neither means the
+    // connection dropped (timeout, network), so say so rather than leave an empty or
+    // half-finished answer on screen.
+    if (!streamOutcome) {
+      showStatus("Connection lost before the answer completed. Please try again.", { error: true });
+    }
   } catch (err) {
-    statusMessage.removeAttribute("hidden");
-    statusMessage.innerHTML = `<span style="color:red;">Error: ${err.message}</span>`;
+    showStatus(`Error: ${err.message}`, { error: true });
   } finally {
     submitBtn.removeAttribute("disabled");
   }
@@ -148,10 +170,13 @@ function handleSSEMessage(raw) {
 
     switch (eventName) {
       case "token":
+        hideStatus();
         answerZone.textContent += data.text;
         break;
 
       case "done":
+        streamOutcome = "done";
+        hideStatus();
         if (!data.refused && data.citations?.length) {
             renderCitations(data.citations);
             citationZone.removeAttribute("hidden");
@@ -159,8 +184,11 @@ function handleSSEMessage(raw) {
         break;
 
       case "error":
-        statusMessage.removeAttribute("hidden");
-        statusMessage.innerHTML = `<span style="color:red;">Stream Error: ${data.message}</span>`;
+        streamOutcome = "error";
+        showStatus(
+          data.request_id ? `${data.message} (ref: ${data.request_id})` : data.message,
+          { error: true }
+        );
         break;
     }
   } catch (e) {

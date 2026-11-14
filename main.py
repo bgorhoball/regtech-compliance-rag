@@ -2,6 +2,7 @@ import os
 import json
 import logging
 import hmac
+import uuid
 from app.config import configure_api_key
 configure_api_key()
 from fastapi import FastAPI, Query, Header, HTTPException, Depends
@@ -42,35 +43,54 @@ def health():
 def verify():
     return {"ok": True}
 
+GENERIC_ERROR = "The request could not be completed. Please try again."
+
+
+def sse(event: str, data: dict) -> str:
+    """Format one Server-Sent Event.
+
+    A blank line (\\n\\n) ends the message. The payload is JSON-encoded so that newlines
+    inside an answer cannot break that framing (ADR-019).
+    """
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
 @app.get("/query", dependencies=[Depends(require_token)])
 async def query(q: str = Query(..., min_length=3, max_length=500)):
-    async def gen():
-        results = retrieve(vs, q, k=5)
-        top_score = results[0][1] if results else float("inf")
-        refused, reason = should_refuse(results)
+    request_id = uuid.uuid4().hex[:8]
 
-        if refused:
-            logger.info(f"REFUSED | reason={reason} | top_score={top_score:.4f}")
-            # \n\n is for SSE (Server-Sent Events) to indicate the end of a message
-            #  done is for the client to know that the stream has ended
-            yield f"event: token\ndata: {json.dumps({'text': REFUSAL_MESSAGE})}\n\n"
-            yield f"event: done\ndata: {json.dumps({'refused': True, 'citations': []})}\n\n"
-            return
-        
-        chain = build_grounded_prompt() | llm
-        full = ""
+    async def gen():
+        # The 200 response has already started by the time this generator runs, so a failure
+        # at any stage can only reach the client as an SSE event. Everything is inside one
+        # try, and the stream always ends with exactly one `done` or `error` (ADR-019).
+        stage = "retrieval"
         try:
+            results = retrieve(vs, q, k=5)
+            top_score = results[0][1] if results else float("inf")
+            refused, reason = should_refuse(results)
+
+            if refused:
+                logger.info(f"REFUSED | request_id={request_id} | reason={reason} | top_score={top_score:.4f}")
+                yield sse("token", {"text": REFUSAL_MESSAGE})
+                yield sse("done", {"refused": True, "citations": []})
+                return
+
+            stage = "generation"
+            chain = build_grounded_prompt() | llm
+            full = ""
             async for chunk in chain.astream({"context": format_context(results), "question": q}):
                 if not chunk.content:
                     continue
                 full += chunk.content
-                yield f"event: token\ndata: {json.dumps({'text': chunk.content})}\n\n"
-        except Exception:
-            logger.exception("stream failed")
-            yield f"event: error\ndata: {json.dumps({'message': 'Generation failed'})}\n\n"
-            return
+                yield sse("token", {"text": chunk.content})
 
-        is_refusal = full.strip().lower().rstrip(".") == REFUSAL_MESSAGE.strip().lower().rstrip(".")
-        yield f"event: done\ndata: {json.dumps({'refused': is_refusal, 'citations': [] if is_refusal else render_citations(results)})}\n\n"
-    
+            stage = "citations"
+            is_refusal = full.strip().lower().rstrip(".") == REFUSAL_MESSAGE.strip().lower().rstrip(".")
+            yield sse("done", {"refused": is_refusal, "citations": [] if is_refusal else render_citations(results)})
+        except Exception:
+            # Exception details stay in the log. The client gets a generic message and the
+            # request id, which is enough to find this log line.
+            logger.exception(f"STREAM_FAILED | request_id={request_id} | stage={stage}")
+            yield sse("error", {"message": GENERIC_ERROR, "request_id": request_id})
+
     return StreamingResponse(gen(), media_type="text/event-stream")
