@@ -18,11 +18,22 @@ CHROMA_RUNTIME = "/tmp/chroma"
 SCORE_THRESHOLD = 0.24        # Initial value; see ADR-011
 
 # Generation settings, kept in one place so logs and the eval can record what produced an answer.
-LLM_MODEL = "gemini-2.5-flash"
-# langchain-google-genai defaults to 0.7. 0 removes sampling randomness from grounded answers
-# and refusals (ADR-014). Valid for Gemini 2.5. For Gemini 3+ the library warns that values
-# below 1.0 can cause loops and weaker reasoning: re-measure before switching models.
-LLM_TEMPERATURE = 0.0
+# Chosen 2026-11-15 after gemini-2.5-flash was deprecated (its requests route to
+# gemini-3.5-flash-lite from 1 Dec 2026). Same five retrieved chunks for every candidate:
+#   gemini-3.5-flash-lite  ~1 s, but refused "What is customer due diligence?" 2/2 from context
+#                          that Hydrogen answered; the library also drops temperature for it.
+#   gemini-4-hydrogen      refused the FinCEN near-miss 9/9 and answered known-good 5/5.
+#                          thinking_level "low" cut time to first word from ~5-9 s to ~2-3 s
+#                          with the same refusals and answers.
+LLM_MODEL = "gemini-4-hydrogen"
+# 0 and 1.0 gave identical refusals on Hydrogen. 1.0 is Google's guidance for current models,
+# which warns that lower values can cause loops (library docs). On gemini-2.5-flash, 0 was used.
+LLM_TEMPERATURE = 1.0
+LLM_THINKING_LEVEL = "low"
+# The library default is 6 retries: on a 20-requests-a-day quota a 429 would be retried six
+# times before the user saw the error event. 2 = the first attempt plus one retry, which also
+# covers the occasional 503 "high demand" seen during the comparison.
+LLM_MAX_RETRIES = 2
 REFUSAL_MESSAGE = "The provided documents don't contain enough information to answer this."
 GROUNDED_SYSTEM_PROMPT = """
 You are a compliance research assistant. 
@@ -92,7 +103,12 @@ def load_vectorstore(persist_dir=CHROMA_SOURCE):
 
 def build_llm() -> ChatGoogleGenerativeAI:
     """The chat model used for answers, with the settings above."""
-    return ChatGoogleGenerativeAI(model=LLM_MODEL, temperature=LLM_TEMPERATURE)
+    return ChatGoogleGenerativeAI(
+        model=LLM_MODEL,
+        temperature=LLM_TEMPERATURE,
+        thinking_level=LLM_THINKING_LEVEL,
+        max_retries=LLM_MAX_RETRIES,
+    )
 
 
 def retrieve(vs, query: str, k: int = 5):
@@ -159,7 +175,8 @@ def answer_query(query: str, vs, llm, k: int = 5, threshold: float = SCORE_THRES
 
     chain = prompt | llm
     response = chain.invoke({"context": context, "question": query})
-    cleaned_response = response.content.strip().lower().rstrip(".")
+    answer = str(response.text)   # list content on Gemini 3+; see main.py
+    cleaned_response = answer.strip().lower().rstrip(".")
     cleaned_refusal = REFUSAL_MESSAGE.strip().lower().rstrip(".")
     if cleaned_response == cleaned_refusal:
         return RAGResponse(
@@ -172,7 +189,7 @@ def answer_query(query: str, vs, llm, k: int = 5, threshold: float = SCORE_THRES
         )
 
     return RAGResponse(
-        answer=response.content,
+        answer=answer,
         refused=False,
         top_score=top_score,
         citations=render_citations(results),

@@ -3,6 +3,7 @@ import json
 import logging
 import hmac
 import uuid
+from importlib.metadata import version as package_version
 from app.config import configure_api_key
 configure_api_key()
 from fastapi import FastAPI, Query, Header, HTTPException, Depends
@@ -10,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from app.api.rag_chain import (
     load_vectorstore, retrieve, should_refuse, format_context,
     build_grounded_prompt, render_citations, build_llm,
-    REFUSAL_MESSAGE, SCORE_THRESHOLD, LLM_MODEL, LLM_TEMPERATURE
+    REFUSAL_MESSAGE, SCORE_THRESHOLD, LLM_MODEL, LLM_TEMPERATURE, LLM_THINKING_LEVEL
 )
 
 DEMO_TOKEN = os.getenv("DEMO_TOKEN")
@@ -30,7 +31,13 @@ logger = logging.getLogger(__name__)
 # Load once per cold start (module level, benefits from Lambda init CPU burst)
 vs = load_vectorstore()
 llm = build_llm()
-logger.info(f"LLM | model={LLM_MODEL} | temperature={LLM_TEMPERATURE}")
+# Library versions are logged because they change behaviour: the deployed image installs
+# unpinned requirements, and two local venvs had different langchain-google-genai versions.
+logger.info(
+    f"LLM | model={LLM_MODEL} | temperature={LLM_TEMPERATURE} | thinking={LLM_THINKING_LEVEL} "
+    f"| langchain-google-genai={package_version('langchain-google-genai')} "
+    f"| langchain-core={package_version('langchain-core')}"
+)
 
 @app.get("/")
 def root():
@@ -80,10 +87,15 @@ async def query(q: str = Query(..., min_length=3, max_length=500)):
             chain = build_grounded_prompt() | llm
             full = ""
             async for chunk in chain.astream({"context": format_context(results), "question": q}):
-                if not chunk.content:
+                # Gemini 3+ streams content as a list of typed blocks, not a string, and
+                # `full += chunk.content` raised TypeError on every call (fable 1.2b run).
+                # `.text` joins the "text" blocks for either shape and drops the rest, such as
+                # thinking blocks, so model reasoning never reaches the user.
+                text = str(chunk.text)
+                if not text:
                     continue
-                full += chunk.content
-                yield sse("token", {"text": chunk.content})
+                full += text
+                yield sse("token", {"text": text})
 
             stage = "citations"
             is_refusal = full.strip().lower().rstrip(".") == REFUSAL_MESSAGE.strip().lower().rstrip(".")
