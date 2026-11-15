@@ -2,12 +2,14 @@ import os
 import json
 import logging
 import hmac
+import time
 import uuid
 from importlib.metadata import version as package_version
 from app.config import configure_api_key
 configure_api_key()
-from fastapi import FastAPI, Query, Header, HTTPException, Depends
+from fastapi import FastAPI, Header, HTTPException, Depends
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from app.api.rag_chain import (
     load_vectorstore, retrieve, should_refuse, format_context,
     build_grounded_prompt, render_citations, build_llm,
@@ -63,21 +65,31 @@ def sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
-@app.get("/query", dependencies=[Depends(require_token)])
-async def query(q: str = Query(..., min_length=3, max_length=500)):
+class QueryRequest(BaseModel):
+    """Body of POST /query. The question travels in the body, not the URL: a URL is written to
+    access logs (uvicorn, then CloudWatch), proxy logs and browser history; a body is not."""
+    question: str = Field(..., min_length=3, max_length=500)
+
+
+@app.post("/query", dependencies=[Depends(require_token)])
+async def query(body: QueryRequest):
+    q = body.question
     request_id = uuid.uuid4().hex[:8]
+    started = time.monotonic()
 
     async def gen():
         # The 200 response has already started by the time this generator runs, so a failure
         # at any stage can only reach the client as an SSE event. Everything is inside one
         # try, and the stream always ends with exactly one `done` or `error` (ADR-019).
         stage = "retrieval"
+        outcome, top_score = "client_disconnected", None
         try:
             results = retrieve(vs, q, k=5)
             top_score = results[0][1] if results else float("inf")
             refused, reason = should_refuse(results)
 
             if refused:
+                outcome = f"refused_{reason}"
                 logger.info(f"REFUSED | request_id={request_id} | reason={reason} | top_score={top_score:.4f}")
                 yield sse("token", {"text": REFUSAL_MESSAGE})
                 yield sse("done", {"refused": True, "citations": []})
@@ -99,11 +111,19 @@ async def query(q: str = Query(..., min_length=3, max_length=500)):
 
             stage = "citations"
             is_refusal = full.strip().lower().rstrip(".") == REFUSAL_MESSAGE.strip().lower().rstrip(".")
+            outcome = "refused_by_model" if is_refusal else "answered"
             yield sse("done", {"refused": is_refusal, "citations": [] if is_refusal else render_citations(results)})
         except Exception:
             # Exception details stay in the log. The client gets a generic message and the
             # request id, which is enough to find this log line.
+            outcome = f"error_{stage}"
             logger.exception(f"STREAM_FAILED | request_id={request_id} | stage={stage}")
             yield sse("error", {"message": GENERIC_ERROR, "request_id": request_id})
+        finally:
+            # One line per request, never the question text. This replaces uvicorn's access log,
+            # which is switched off in the Dockerfile because it records the request line.
+            score = "n/a" if top_score is None else f"{top_score:.4f}"
+            elapsed_ms = round((time.monotonic() - started) * 1000)
+            logger.info(f"QUERY | request_id={request_id} | outcome={outcome} | top_score={score} | ms={elapsed_ms}")
 
     return StreamingResponse(gen(), media_type="text/event-stream")

@@ -117,7 +117,7 @@ and are not included in this repository. The prebuilt vector store (`.chroma/`) 
 ## Project structure
 
 ```
-main.py                  FastAPI app: /health, /verify, /query (SSE)
+main.py                  FastAPI app: /health, /verify, POST /query (SSE)
 app/api/rag_chain.py     retrieval, score gate, grounded prompt, citations
 app/config.py            API key from env/.env locally, SSM on Lambda
 ingestion/ingest.py      PDF → chunks → embeddings → ChromaDB (offline, one-off)
@@ -143,7 +143,8 @@ export GOOGLE_API_KEY=...     # or put it in .env
 export DEMO_TOKEN=dev-token   # without it, protected endpoints return 503 (fail closed)
 uvicorn main:app --port 8000
 
-curl -N -H "X-Demo-Token: dev-token" "http://127.0.0.1:8000/query?q=What+is+customer+due+diligence"
+curl -N -H "X-Demo-Token: dev-token" -H "Content-Type: application/json" \
+  -d '{"question": "What is customer due diligence?"}' http://127.0.0.1:8000/query
 ```
 
 The prebuilt `.chroma/` is used as-is. To rebuild it, place the PDFs in `data/` and run

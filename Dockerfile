@@ -13,4 +13,6 @@ COPY main.py .
 COPY app/ /app/app/
 COPY .chroma/ /app/.chroma/
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+# --no-access-log: the access log line would record every request path; main.py writes its own
+# QUERY line per request without the question text.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

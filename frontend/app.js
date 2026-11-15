@@ -96,8 +96,11 @@ async function askQuestion(question) {
   submitBtn.setAttribute("disabled", "true");
 
   try {
-    const res = await fetch(`${API_URL}/query?q=${encodeURIComponent(question)}`, {
-      headers: { "X-Demo-Token": demoToken }
+    // POST with a JSON body: a question in the URL would be written to server access logs.
+    const res = await fetch(`${API_URL}/query`, {
+      method: "POST",
+      headers: { "X-Demo-Token": demoToken, "Content-Type": "application/json" },
+      body: JSON.stringify({ question })
     });
 
     if (res.status === 401) {
