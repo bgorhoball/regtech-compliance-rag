@@ -124,6 +124,7 @@ ingestion/ingest.py      PDF → chunks → embeddings → ChromaDB (offline, on
 .chroma/                 prebuilt vector store (873 chunks)
 frontend/                static page: vanilla JS, SSE parsing over fetch
 scripts/                 diagnostic scripts (not tests)
+tests/                   pytest and node tests; run in GitHub Actions on every pull request
 evidence/                raw outputs behind the measurements above
 docs/                    architecture decision log
 ```
@@ -154,6 +155,16 @@ embedding model requires deleting `.chroma/` and re-ingesting.
 The frontend (`frontend/`) points at the deployed API. Serve it locally with
 `python3 -m http.server 3000` from that folder (the API's CORS allows `http://localhost:3000`), or change
 `API_URL` in `frontend/app.js` to use a local server.
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+node --test tests/frontend/app.test.cjs   # Node 22, no packages needed
+```
+
+No API key is needed: the model is faked and network access is blocked.
 
 ## Deployment
 
@@ -189,14 +200,15 @@ aws cloudfront create-invalidation --distribution-id <id> --paths "/*"
 - **Audit logging is partial:** only gate refusals are logged.
 - **Single embedding provider:** the vector store is tied to `gemini-embedding-001`; if that model is
   retired, the store must be rebuilt and the threshold re-measured.
-- **No automated tests or evaluation suite yet**; measurements so far are scripted experiments.
+- **No evaluation suite yet.** The automated tests cover the gate, API and frontend with a faked model; they
+  say nothing about answer quality. Quality measurements so far are scripted experiments.
 - Infrastructure was created in the AWS console; there is no infrastructure-as-code yet.
 
 ## Roadmap
 
 - Structured audit log (one JSON line per request, without raw query text until PII masking exists)
 - Evaluation suite with known-good / near-miss / known-bad cases and realistic variants (added instructions,
-  colloquial and Chinese phrasing); pytest for gate and citation logic
+  colloquial and Chinese phrasing)
 - Hybrid retrieval (BM25 + dense) to catch near-misses such as out-of-jurisdiction questions
 - PII masking (HKID, names) before queries reach the LLM
 - Amazon Bedrock as the production LLM (IAM-signed, no API key) and Terraform for the stack
@@ -205,6 +217,8 @@ aws cloudfront create-invalidation --distribution-id <id> --paths "/*"
 
 The core RAG logic — ingestion, retrieval, the score gate and citations — was written by me, with AI
 assistants used as tutors and reviewers. The frontend and infrastructure boilerplate were AI-assisted.
+Since November 2026, hardening changes and tests have been drafted by AI agents under the rules in
+[CLAUDE.md](CLAUDE.md); I review, merge and deploy them.
 Every architectural decision, including the ones that turned out wrong and were corrected, is recorded in
 the [decision log](docs/ARCHITECTURE_DECISIONS.md).
 
