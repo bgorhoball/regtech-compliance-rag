@@ -701,8 +701,13 @@ Frontend ✅ (live on CloudFront) | Access control ✅ (live) | Evaluation ⬅�
   uv pip compile requirements-ingest.in --universal --python-version 3.12 -o requirements-ingest.txt
   ```
 - **Trade-off:** security fixes no longer arrive by themselves; someone has to upgrade on purpose.
-- **Known gap:** this exact combination has not been run against the real Gemini API. The tests fake the
-  model. `google-genai` is 2.34.0; the version used in the November measurements was not recorded.
+- **Checked against the real API (2026-12-27):** top scores match ADR-011 (0.1918 for the CDD question, 0.2061
+  for FinCEN). With `gemini-3.5-flash-lite` as a stand-in, `POST /query` streamed two answers with citations and
+  refused FinCEN.
+- **Known gap:** no answer from `gemini-4-hydrogen`, the configured model, was obtained with this combination.
+  It did not respond that day, even to a plain `curl` request without any of these libraries (one of six
+  succeeded), so the cause is not the pinned versions. `google-genai` is 2.34.0; the version used in the
+  November measurements was not recorded.
 - **Status:** ✅ Implemented; not deployed yet
 
 ---
