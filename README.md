@@ -218,7 +218,7 @@ aws cloudfront create-invalidation --distribution-id <id> --paths "/*"
 The core RAG logic — ingestion, retrieval, the score gate and citations — was written by me, with AI
 assistants used as tutors and reviewers. The frontend and infrastructure boilerplate were AI-assisted.
 Since November 2026, hardening changes and tests have been drafted by AI agents under the rules in
-[CLAUDE.md](CLAUDE.md); I review, merge and deploy them.
+[AGENTS.md](AGENTS.md); I review, merge and deploy them.
 Every architectural decision, including the ones that turned out wrong and were corrected, is recorded in
 the [decision log](docs/ARCHITECTURE_DECISIONS.md).
 
