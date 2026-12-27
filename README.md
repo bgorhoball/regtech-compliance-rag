@@ -152,6 +152,9 @@ The prebuilt `.chroma/` is used as-is. To rebuild it, place the PDFs in `data/` 
 `pip install -r requirements-ingest.txt && python ingestion/ingest.py`. Changing the chunking parameters or
 embedding model requires deleting `.chroma/` and re-ingesting.
 
+`requirements.txt` and `requirements-ingest.txt` are generated from the matching `.in` files; do not edit them
+by hand. ADR-024 has the upgrade commands.
+
 The frontend (`frontend/`) points at the deployed API. Serve it locally with
 `python3 -m http.server 3000` from that folder (the API's CORS allows `http://localhost:3000`), or change
 `API_URL` in `frontend/app.js` to use a local server.

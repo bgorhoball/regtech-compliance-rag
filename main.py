@@ -33,8 +33,8 @@ logger = logging.getLogger(__name__)
 # Load once per cold start (module level, benefits from Lambda init CPU burst)
 vs = load_vectorstore()
 llm = build_llm()
-# Library versions are logged because they change behaviour: the deployed image installs
-# unpinned requirements, and two local venvs had different langchain-google-genai versions.
+# Library versions are logged because they change behaviour. They are pinned in requirements.txt
+# (ADR-024); this line shows what the running image really has.
 logger.info(
     f"LLM | model={LLM_MODEL} | temperature={LLM_TEMPERATURE} | thinking={LLM_THINKING_LEVEL} "
     f"| langchain-google-genai={package_version('langchain-google-genai')} "

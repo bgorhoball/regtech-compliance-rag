@@ -673,6 +673,40 @@ Frontend ✅ (live on CloudFront) | Access control ✅ (live) | Evaluation ⬅�
 
 ---
 
+## ADR-024 — Pinned dependencies
+
+- **Context:** both requirements files listed bare package names, so every image build installed whatever
+  was newest that day. `.chroma/` is a binary whose format depends on the `chromadb` version, and the
+  Gemini library changes how a model is called. The deployed image matched no environment that had been
+  measured: on 2026-11-15, the deploy date, PyPI's newest `langchain-google-genai` was 4.5.0, while the
+  model comparison that day ran on 4.3.7.
+- **Choice:** direct dependencies live in `requirements.in` and `requirements-ingest.in`.
+  `uv pip compile` turns them into fully pinned `.txt` files, which the Dockerfile, CI and README
+  commands install as before.
+- **Which versions:**
+  | Packages | Pinned to | Why |
+  |---|---|---|
+  | `langchain-google-genai`, `langchain-core` | 4.3.7, 1.6.1 | The last versions measured with real Gemini calls |
+  | `chromadb` | 1.5.9 | Opens the committed store: 873 chunks, checked by `tests/test_store.py` |
+  | everything else | newest compatible on 2026-12-27 | An August snapshot would bring back known, already fixed vulnerabilities (aiohttp, urllib3, certifi) |
+- **Why not the newest Gemini library:** 4.6.1 recognises Gemini 4 models and sends them down different code
+  paths; 4.3.7 does not. Upgrading may be an improvement, but it is a behaviour change and needs before
+  and after measurements, so it is a separate step.
+- **Runtime and ingestion must agree.** Ingestion writes the store that the runtime reads, so
+  `requirements-ingest.in` is constrained by `requirements.txt`, and `tests/test_requirements.py` fails if
+  a shared package differs.
+- **To upgrade a package:** edit the `.in` file if it is pinned there, then run, in this order:
+  ```bash
+  uv pip compile requirements.in --universal --python-version 3.12 -o requirements.txt --upgrade-package <name>
+  uv pip compile requirements-ingest.in --universal --python-version 3.12 -o requirements-ingest.txt
+  ```
+- **Trade-off:** security fixes no longer arrive by themselves; someone has to upgrade on purpose.
+- **Known gap:** this exact combination has not been run against the real Gemini API. The tests fake the
+  model. `google-genai` is 2.34.0; the version used in the November measurements was not recorded.
+- **Status:** ✅ Implemented; not deployed yet
+
+---
+
 ## Deferred / future work
 
 **Deployment and operations**
@@ -688,8 +722,6 @@ Frontend ✅ (live on CloudFront) | Access control ✅ (live) | Evaluation ⬅�
 - **Structured audit log** — one JSON line per request (retrieved sources, scores, refusal reason, latency,
   model and prompt version). **Do not log raw queries until PII masking exists**; set a log retention period
   (the default is never-expire).
-- **Pin dependencies** — both requirements files must pin the **same `chromadb` version**; persistence
-  formats can differ between versions.
 - **IaC (Terraform)** — everything was created in the console. Gets harder the longer it waits (existing
   resources must be imported).
 - **CI/CD (GitHub Actions)** — build, push, `update-function-code`.
