@@ -1,0 +1,12 @@
+# Direct runtime dependencies. requirements.txt is generated from this file (ADR-024).
+fastapi
+uvicorn
+# The last versions measured with real Gemini calls (2026-11-15). Newer releases handle Gemini 4
+# models differently, so an upgrade needs before and after measurements.
+langchain-core==1.6.1
+langchain-google-genai==4.3.7
+langchain-chroma
+# Reads the committed .chroma/, whose format depends on this version.
+chromadb==1.5.9
+python-dotenv
+boto3
