@@ -1,5 +1,7 @@
+import atexit
 import shutil, os
 import logging
+import tempfile
 from dataclasses import dataclass, field
 
 from langchain_chroma import Chroma
@@ -14,6 +16,24 @@ CHROMA_SOURCE = ".chroma"
 CHROMA_RUNTIME = "/tmp/chroma"
 
 SCORE_THRESHOLD = 0.24        # Initial value; see ADR-011
+
+# Generation settings, kept in one place so logs and the eval can record what produced an answer.
+# Chosen 2026-11-15 after gemini-2.5-flash was deprecated (its requests route to
+# gemini-3.5-flash-lite from 1 Dec 2026). Same five retrieved chunks for every candidate:
+#   gemini-3.5-flash-lite  ~1 s, but refused "What is customer due diligence?" 2/2 from context
+#                          that Hydrogen answered; the library also drops temperature for it.
+#   gemini-4-hydrogen      refused the FinCEN near-miss 9/9 and answered known-good 5/5.
+#                          thinking_level "low" cut time to first word from ~5-9 s to ~2-3 s
+#                          with the same refusals and answers.
+LLM_MODEL = "gemini-4-hydrogen"
+# 0 and 1.0 gave identical refusals on Hydrogen. 1.0 is Google's guidance for current models,
+# which warns that lower values can cause loops (library docs). On gemini-2.5-flash, 0 was used.
+LLM_TEMPERATURE = 1.0
+LLM_THINKING_LEVEL = "low"
+# The library default is 6 retries: on a 20-requests-a-day quota a 429 would be retried six
+# times before the user saw the error event. 2 = the first attempt plus one retry, which also
+# covers the occasional 503 "high demand" seen during the comparison.
+LLM_MAX_RETRIES = 2
 REFUSAL_MESSAGE = "The provided documents don't contain enough information to answer this."
 GROUNDED_SYSTEM_PROMPT = """
 You are a compliance research assistant. 
@@ -39,17 +59,56 @@ class RAGResponse:
     refusal_reason: str | None = None      # "score_gate" | "no_results" | None
 
 
-def load_vectorstore(persist_dir=CHROMA_SOURCE):
-    # Warm containers may already have the copy; don't copy again
+def _runtime_copy(source: str) -> str:
+    """Return a private, writable copy of the vector store at `source`.
+
+    Chroma rewrites files in its directory even for read-only queries (ADR-016), so the
+    committed store is never opened directly. Locally that used to leave .chroma/ modified
+    in git after any script that merely read it.
+    """
     if "AWS_LAMBDA_FUNCTION_NAME" in os.environ:
-        if not os.path.exists(CHROMA_RUNTIME):
-            shutil.copytree(CHROMA_SOURCE, CHROMA_RUNTIME)
-        persist_dir = CHROMA_RUNTIME
+        # Fixed path, so warm containers reuse the copy. Copy under a temporary name and
+        # rename it into place: an init that times out mid-copy (ADR-020) must not leave
+        # a partial directory that the retried init would trust.
+        runtime = CHROMA_RUNTIME
+        if not os.path.exists(runtime):
+            staging = tempfile.mkdtemp(prefix="chroma-", dir=os.path.dirname(runtime))
+            shutil.copytree(source, staging, dirs_exist_ok=True)
+            try:
+                os.replace(staging, runtime)
+            except OSError:
+                # Another init finished first; use its copy.
+                shutil.rmtree(staging, ignore_errors=True)
+    else:
+        # Local runs: a fresh copy per process, removed on exit.
+        runtime = tempfile.mkdtemp(prefix="regtech-chroma-")
+        shutil.copytree(source, runtime, dirs_exist_ok=True)
+        atexit.register(shutil.rmtree, runtime, ignore_errors=True)
+
+    # Fail loudly: Chroma would silently create an empty store at a wrong path,
+    # and every query would then be refused with "no_results".
+    if not os.path.exists(os.path.join(runtime, "chroma.sqlite3")):
+        raise RuntimeError(f"Vector store copy at {runtime} is missing chroma.sqlite3")
+    return runtime
+
+
+def load_vectorstore(persist_dir=CHROMA_SOURCE):
+    """Open a private copy of the store at `persist_dir`; the original is never written to."""
     embeddings = GoogleGenerativeAIEmbeddings(
         model="models/gemini-embedding-001",
         output_dimensionality=768
     )
-    return Chroma(persist_directory=persist_dir, embedding_function=embeddings)
+    return Chroma(persist_directory=_runtime_copy(persist_dir), embedding_function=embeddings)
+
+
+def build_llm() -> ChatGoogleGenerativeAI:
+    """The chat model used for answers, with the settings above."""
+    return ChatGoogleGenerativeAI(
+        model=LLM_MODEL,
+        temperature=LLM_TEMPERATURE,
+        thinking_level=LLM_THINKING_LEVEL,
+        max_retries=LLM_MAX_RETRIES,
+    )
 
 
 def retrieve(vs, query: str, k: int = 5):
@@ -116,7 +175,8 @@ def answer_query(query: str, vs, llm, k: int = 5, threshold: float = SCORE_THRES
 
     chain = prompt | llm
     response = chain.invoke({"context": context, "question": query})
-    cleaned_response = response.content.strip().lower().rstrip(".")
+    answer = str(response.text)   # list content on Gemini 3+; see main.py
+    cleaned_response = answer.strip().lower().rstrip(".")
     cleaned_refusal = REFUSAL_MESSAGE.strip().lower().rstrip(".")
     if cleaned_response == cleaned_refusal:
         return RAGResponse(
@@ -129,7 +189,7 @@ def answer_query(query: str, vs, llm, k: int = 5, threshold: float = SCORE_THRES
         )
 
     return RAGResponse(
-        answer=response.content,
+        answer=answer,
         refused=False,
         top_score=top_score,
         citations=render_citations(results),
@@ -139,7 +199,6 @@ def answer_query(query: str, vs, llm, k: int = 5, threshold: float = SCORE_THRES
 
 if __name__ == "__main__":
     vs = load_vectorstore()
-    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash")
     edge_queries = [
         "Do I need to verify a customer's residential address?",
         "What happens if a customer refuses to provide identification?",

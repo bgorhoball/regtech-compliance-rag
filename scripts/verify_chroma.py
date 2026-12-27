@@ -1,11 +1,13 @@
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
-from langchain_chroma import Chroma
-from dotenv import load_dotenv
+import os
+import sys
 
-load_dotenv()
+# Repo root on the path, so `python scripts/verify_chroma.py` works from the repo root.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-embeddings = GoogleGenerativeAIEmbeddings(model="models/gemini-embedding-001", output_dimensionality=768)
-vs = Chroma(persist_directory=".chroma", embedding_function=embeddings)
+from app.api.rag_chain import load_vectorstore
+
+# Opens a private copy, so reading never modifies the committed .chroma/ (ADR-016).
+vs = load_vectorstore()
 
 # 1. Count should be exactly 873
 print("count:", vs._collection.count())
